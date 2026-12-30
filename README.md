@@ -219,6 +219,16 @@ If you move over 15 rows in under 5 seconds with the arrow keys, a tip shows how
 
 > **Nothing asks first, unless its card has a `confirmation`.** That includes locks, garage doors, gates, alarms and scripts: one press of `Enter`, or one click on the icon or the state, unlocks the door or opens the garage. In Home Assistant, a tap on such a tile opens its details first, so this is easier to do by accident here. Add a `confirmation` to each card that should ask, as below. Then both ask first.
 
+To add one, edit the card in Home Assistant, choose "Show code editor", and add `confirmation` to its action:
+
+```yaml
+type: tile
+entity: cover.garage_door
+icon_tap_action:
+  action: toggle
+  confirmation: true
+```
+
 ## When it reads Home Assistant
 
 Every 10 seconds, but only while a Rex app has a session open and the computer is awake. The app counts even when the block isn't on the screen. A sleeping Mac wakes up briefly every few minutes with its screen off, and the block does nothing then. It goes on when an app connects, or about a second after the Mac is really awake. While it waits, its `status` method says `paused`.
