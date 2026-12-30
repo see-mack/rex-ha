@@ -1,0 +1,24 @@
+#!/bin/bash
+# Runs tests/run.lua with Rex's own Lua, on a temporary server, so your own
+# sessions aren't touched. Set REX to use another rex binary.
+# "tests/run show" also prints the demo screen.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REX=${REX:-rex}
+tmp=$(mktemp -d /tmp/rex-ha.XXXXXX) # short, because socket paths have a length limit
+export REX_SERVER=unix://$tmp/s.sock
+unset REX_BLOCK REX_SESSION REX_CONFIG REX_CLIENT
+echo > "$tmp/init.lua"
+"$REX" server run --listen "$REX_SERVER" --state-dir "$tmp/state" --config "$tmp/init.lua" > "$tmp/log" 2>&1 &
+server=$!
+trap 'kill $server 2>/dev/null; wait $server 2>/dev/null; rm -rf "$tmp"' EXIT
+for _ in $(seq 50); do [ -S "$tmp/s.sock" ] && break; sleep 0.1; done
+
+# The size checks run beside the rest.
+run() { "$REX" --autostart=false do "$ROOT/tests/run.lua" root="$ROOT" "$@"; }
+run sizes=true > "$tmp/sizes" 2>&1 & sizes=$!
+failed=0
+run ${1:+show=true} || failed=1
+wait $sizes || failed=1
+cat "$tmp/sizes"
+exit $failed
