@@ -654,7 +654,7 @@ local function find_dashboard(self)
     local found = client.read(c.url, { dashboard.request(name) })
     if found and dashboard.is_readable(found[1]) then return name end
   end
-  return nil, "No dashboard with cards. See README.md"
+  return nil, "No dashboard with cards. See docs/configuration.md"
 end
 
 -- Reads the dashboard and finds out what it needs. If that fails later on, the
