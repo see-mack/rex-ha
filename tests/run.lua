@@ -1815,11 +1815,14 @@ do
   check("climate: a tile with them has its own text", #sent == 1 and w.focus():find("70%.5°   Heat · 20"), w.focus())
   local BOTH = { target_temp_low = 19, target_temp_high = 20, current_temperature = 19.5, min_temp = 7, max_temp = 30, hvac_action = "idle" }
   heat.attributes, heat.features, heat.state, heat.text, heat.action = BOTH, 387, "heat_cool", "Heat/cool", "Idle"
-  thermostat() check("climate: two targets", w.focus():find("○ climate.hall +%[19%.0°%] 20%.0°   Idle · now 19%.5°") and w.has("enter select high"), w.focus())
+  thermostat() check("climate: two targets", w.focus():find("○ climate.hall +low %[19%.0°%]  high 20%.0° · Idle · now 19%.5°") and w.has("enter select high"), w.focus())
   w.key("right", "right", "right") settle() check("climate: the low one stops at the high one", #sent == 1 and bodies[1]:find('"target_temp_low":20[,}]') and bodies[1]:find('"target_temp_high":20[,}]') and not bodies[1]:find('"temperature"'), bodies[1])
-  sent = {} thermostat() w.key("enter") settle() check("climate: enter only picks the other one", #sent == 0 and w.focus():find(" 19%.0° %[20%.0°%]") and w.has("enter select low"), w.focus())
+  sent = {} thermostat() w.key("enter") settle() check("climate: enter only picks the other one", #sent == 0 and w.focus():find("low 19%.0°  high %[20%.0°%] · Idle") and w.has("enter select low"), w.focus())
   w.key("right") settle() check("climate: and then that one moves", #sent == 1 and bodies[1]:find('"target_temp_high":20.5') and bodies[1]:find('"target_temp_low":19[,}]'), bodies[1])
   sent = {} w.click("19.0°", "climate.hall") check("climate: a click picks one", #sent == 0 and w.focus():find("%[19%.0°%]"), w.focus())
+  local looks = {}
+  w.go("Test") w.def.draw(w.self, { width = 100, height = 60, print = function(_, _, _, one) if not one.look.bg then looks[one.text] = one.look.fg.dark end end })
+  check("climate: grey titles, temperatures in the default colour", looks.low == "#7d8598" and looks.high == "#7d8598" and looks["[19.0°]"] == "#d5d9e4" and looks["20.5°"] == "#d5d9e4", tostring(looks.low) .. tostring(looks["[19.0°]"]) .. tostring(looks["20.5°"]))
   heat.attributes, heat.state, heat.text = { current_temperature = 19.5, hvac_action = "off" }, "off", "Off" thermostat() w.key("left", "right", "enter") settle()
   check("climate: off, without a target", #sent == 0 and w.focus():find("○ climate.hall +Off · now 19%.5°") and not w.has("left, right"), w.draw())
   heat.attributes, heat.state, heat.text = nil, "unavailable", "Unavailable" thermostat() w.key("left", "right", "enter") settle() check("climate: unavailable", #sent == 0 and w.focus():find("· climate.hall +[Uu]navailable"), w.focus())

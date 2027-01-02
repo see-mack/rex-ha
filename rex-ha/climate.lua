@@ -76,18 +76,23 @@ function climate.move(self, device, step)
 end
 
 -- 21.5°   Heating · now 20.4°
--- [19.0°]  24.0°   Idle · now 21.0°
+-- low [19.0°]  high 24.0° · Idle · now 21.0°
 -- Brackets mark the target that the arrow keys change. `pick` gets the one that was clicked.
 function climate.draw(self, frame, device, x, y, text, S, hit, pick)
   local side, at = climate.side(self, device), x
   if side then
     for _, name in ipairs{ "low", "high" } do
-      local shown = degrees(device, device[name])
-      frame:print(at - 1, y, S.text(name == side and "[" .. shown .. "]" or " " .. shown .. " "))
-      hit(self, at - 1, y, rex.text.width(shown) + 2, function() pick(name) end)
-      at = at + rex.text.width(shown) + 2
+      local shown, from = degrees(device, device[name]), at
+      if name == side then shown = "[" .. shown .. "]" end
+      frame:print(at, y, S.dim(name))
+      at = at + #name + 1
+      frame:print(at, y, S.text(shown))
+      at = at + rex.text.width(shown)
+      hit(self, from, y, at - from, function() pick(name) end)
+      at = at + 2
     end
-    at = at + 1
+    at = at - 1
+    if text ~= "" then text = "· " .. text end
   elseif device.goal then
     local shown = degrees(device, device.goal)
     frame:print(x, y, S.text(shown))
