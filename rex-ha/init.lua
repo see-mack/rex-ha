@@ -234,7 +234,7 @@ local function device_look(device)
   if device.kind == "light" or device.kind == "speaker" then return is_active(device) and S.text or S.dim end
   if device.kind == "player" then return device.title and S.text or S.dim end
   if device.kind == "run" or device.kind == "weather" then return DEAD[state] and S.dim or S.text end
-  if device.kind == "climate" then return (DEAD[state] or state == "off") and S.dim or S.text end
+  if device.kind == "climate" then return (DEAD[state] or device.resting) and S.dim or S.text end
   if util.is_toggle_cover(device) and not is_security(device) then return is_active(device) and S.text or S.dim end
   if state == "triggered" or state == "jammed" then return S.error end
   if DEAD[state] then return S.dim end
@@ -1621,7 +1621,7 @@ end
 -- A circle is filled when the device is on.
 local function icon_for(device)
   if device.kind == "missing" or device.kind == "reading" or device.kind == "weather" then return "·" end
-  if device.kind == "climate" then return DEAD[device.state] and "·" or device.state == "off" and "○" or "●" end
+  if device.kind == "climate" then return DEAD[device.state] and "·" or device.resting and "○" or "●" end
   if device.kind == "light" or device.kind == "speaker" then return is_active(device) and "●" or "○" end
   if device.kind == "player" then return device.state == "playing" and "▶" or "⏸" end
   if device.kind == "cover" then return cover_icon(device) end
@@ -2249,7 +2249,7 @@ local function row_hints(self)
   end
   local scale = row.room.graph and not row.room.graph.fixed and { "s", is_split(self, row.room) and "one scale" or "split" } or nil
   if row.series then
-    return { { "enter", is_hidden(self, row.series) and "show line" or "hide line" }, not row.loose and scale or nil }
+    return { { "enter", "toggle visibility" }, not row.loose and scale or nil }
   end
   local device = row.device
   if not device then
@@ -2261,7 +2261,7 @@ local function row_hints(self)
   if DEAD[device.state] or device.kind == "reading" or device.kind == "weather" then return {} end
   if device.kind == "climate" then
     local side = climate.side(self, device)
-    return { (side or device.goal) and { "left, right", "target" } or nil, side and { "enter", side == "low" and "change high" or "change low" } or nil }
+    return { (side or device.goal) and { "left, right", "temp" } or nil, side and { "enter", side == "low" and "select high" or "select low" } or nil }
   end
   if device.kind == "player" then
     local playing, list = device.state == "playing", {}

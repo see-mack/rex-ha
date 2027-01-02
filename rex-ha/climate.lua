@@ -21,6 +21,8 @@ function climate.device(item, state, fahrenheit)
     kind = "climate", domain = item.domain, id = item.id, state = state,
     step = step > 0 and step or fahrenheit and 1 or 0.5, min = tonumber(has.min_temp), max = tonumber(has.max_temp),
   }
+  -- Neither heating nor cooling now, though it may be on.
+  device.resting = state == "off" or has.hvac_action == "idle" or has.hvac_action == "off"
   local low, high = tonumber(has.target_temp_low), tonumber(has.target_temp_high)
   if util.has_bit(features, 1) then device.goal = tonumber(has.temperature) end
   if not device.goal and item.domain == "climate" and util.has_bit(features, 2) and low and high then device.low, device.high = low, high end
