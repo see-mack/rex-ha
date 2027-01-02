@@ -11,21 +11,22 @@
 --   tips.lua          tips that show once, in a corner
 --   dashboard.py      reads the dashboard
 --   client.lua        Home Assistant, the token, and whether anyone is watching
+--   climate.lua       thermostats
+--   weather.lua       the weather and its forecast
 --   graph.lua         histories and braille lines
 --   demo.lua          the made-up dashboard
 --   util.lua          small helpers
 
 local client, demo, graph = require("rex-ha.client"), require("rex-ha.demo"), require("rex-ha.graph")
 local dashboard, conditions, filter = require("rex-ha.dashboard"), require("rex-ha.conditions"), require("rex-ha.filter")
-local confirm = require("rex-ha.confirm")
+local confirm, climate, weather = require("rex-ha.confirm"), require("rex-ha.climate"), require("rex-ha.weather")
 local settings, tips, setup = require("rex-ha.settings"), require("rex-ha.tips"), require("rex-ha.setup")
 local util = require("rex-ha.util")
 local clamp, round, trim, one_line, has_bit = util.clamp, util.round, util.trim, util.one_line, util.has_bit
 
-local DAY = 24 * 60 * 60
 -- In one table, because Lua limits how many names a file can have.
 local SECONDS = {
-  poll = 10, history = 600, history_retry = 60,
+  day = 24 * 60 * 60, poll = 10, history = 600, history_retry = 60,
   dashboard = 60, -- how often to look for changes to the dashboard
   confirm = 30,   -- how long a question waits for an answer
   woke = 5,       -- a longer gap than this between two ticks means that the computer slept
@@ -55,8 +56,6 @@ local function style(light, dark, more)
   local look = rex.tui.style(fields)
   return function(text) return (reversed and FOCUS or look)(text) end
 end
-local CHOSEN = { light = "#cfe0ff", dark = "#33415f" }
-local ALERT  = { light = "#ffe2b8", dark = "#5a3a08" }
 local S = {
   title    = style("#1f2430", "#f0f2f8", { bold = true }),
   text     = style("#1f2430", "#d5d9e4"),
@@ -66,8 +65,8 @@ local S = {
   warn     = style("#a85a00", "#ffbe5c", { bold = true }),
   error    = style("#b3261e", "#ff7b72", { bold = true }),
   active   = style("#1a56c4", "#7fb0ff", { bold = true }),
-  chosen   = style("#0d1b3d", "#ffffff", { bg = CHOSEN, bold = true }),
-  ask      = style("#3d2000", "#ffe9c7", { bg = ALERT, bold = true }),
+  chosen   = style("#0d1b3d", "#ffffff", { bg = { light = "#cfe0ff", dark = "#33415f" }, bold = true }),
+  ask      = style("#3d2000", "#ffe9c7", { bg = { light = "#ffe2b8", dark = "#5a3a08" }, bold = true }),
   button   = style("#ffffff", "#1c1206", { bg = { light = "#a85a00", dark = "#ffbe5c" }, bold = true }),
 }
 -- Halfway from a colour to the background, which is a guess: Rex doesn't say what it is.
@@ -98,9 +97,8 @@ local LINES = {
 local HARMLESS_COVERS = { blind = true, shade = true, curtain = true, shutter = true, awning = true }
 
 local function is_security(device)
-  if device.kind == "light" or device.kind == "speaker" or device.kind == "player" or device.kind == "run" then return false end
   if device.kind == "cover" then return not HARMLESS_COVERS[device.class or ""] end
-  return true
+  return device.kind == "lock" or device.kind == "alarm"
 end
 
 local NOT_FOUND = "not found" -- instead of a state, for a card with no device
@@ -219,6 +217,7 @@ local function device_text(device)
   local text = device.name .. " " .. device_value(device)
   if device.presets and device.position then text = text .. " " .. device.position .. "%" end
   if device.battery then text = text .. ", battery " .. battery_text(device.battery) end
+  if device.kind == "climate" and climate.targets(device) then text = text .. ", target " .. climate.targets(device) end
   if is_active(device) and device.level then text = text .. " " .. device.level .. "%" end
   return text
 end
@@ -234,7 +233,8 @@ local function device_look(device)
   if device.kind == "reading" then return DEAD[state] and S.dim or device.low and S.warn or S.text end
   if device.kind == "light" or device.kind == "speaker" then return is_active(device) and S.text or S.dim end
   if device.kind == "player" then return device.title and S.text or S.dim end
-  if device.kind == "run" then return DEAD[state] and S.dim or S.text end
+  if device.kind == "run" or device.kind == "weather" then return DEAD[state] and S.dim or S.text end
+  if device.kind == "climate" then return (DEAD[state] or state == "off") and S.dim or S.text end
   if util.is_toggle_cover(device) and not is_security(device) then return is_active(device) and S.text or S.dim end
   if state == "triggered" or state == "jammed" then return S.error end
   if DEAD[state] then return S.dim end
@@ -432,7 +432,8 @@ local function player_device(item, state)
   }
 end
 
-local function live_device(card, items)
+-- Returns the device of a card, and for some what its row says.
+local function live_device(self, card, items)
   if card.note or card.statistic then return { kind = "reading", state = card.note or card.said } end
   local item = items[card.entity]
   if card.card == "reading" and item then
@@ -445,6 +446,8 @@ local function live_device(card, items)
   local state = one_line(item.state or "")
   if card.card == "player" then return player_device(item, state) end
   if card.card == "run" then return util.runnable(item, state) end
+  if card.card == "climate" then return climate.device(item, state, self.cache.fahrenheit) end
+  if card.card == "weather" then return weather.device(item, state, card.weather, self.cache.forecasts) end
   if item.domain == "media_player" then
     -- A player that is off has no volume to show or change.
     local volume = tonumber(item.volume)
@@ -502,11 +505,12 @@ local function build_rooms(self, answer, answers)
     end
   end
   return make_rooms(layout, function(card)
-    local device, item = live_device(card, items), items[card.entity]
+    local item, device, text = items[card.entity], live_device(self, card, items)
     device.name = card.name or dashboard.name(card.title, item, card.entity)
     device.confirmation = card.confirmation
     if item and not card.statistic and not card.note then
-      device.said = { state = device.state, text = card.content and dashboard.state(card.content, item, now) }
+      device.said = { state = device.state, text = text or card.content and dashboard.state(card.content, item, now) }
+      if card.thermostat and card.card == "climate" and not DEAD[device.state] then device.said.text = climate.text(item) end
       if device.kind == "run" and card.content and not DEAD[device.state] and (device.state == "running" or not card.own_content) then
         device.said.text = device.state == "running" and "Running" or util.RUNS[item.domain][1]
       end
@@ -537,7 +541,7 @@ end
 -- The demo is built once, and then its devices change by themselves.
 local function start_demo(self)
   local c = self.cache
-  c.title, c.config, c.needs, c.favourites = demo.TITLE, demo.CONFIG, {}, {}
+  c.title, c.config, c.needs, c.favourites, c.forecasts = demo.TITLE, demo.CONFIG, {}, {}, demo.forecasts()
   local items, histories = demo.items()
   c.all = build_rooms(self, items, {})
   for _, room in ipairs(c.all) do
@@ -577,7 +581,7 @@ local function load_history(self)
       } })
       answer = results and results[1]
     else
-      answer = client.request(c.url, "GET", "/api/history/period" .. (span ~= DAY and "/" .. from or "")
+      answer = client.request(c.url, "GET", "/api/history/period" .. (span ~= SECONDS.day and "/" .. from or "")
         .. "?minimal_response&no_attributes&significant_changes_only=0" .. "&filter_entity_id=" .. table.concat(group.ids, ","))
     end
     if c.closed then return end
@@ -667,12 +671,14 @@ local function load_dashboard(self)
   if not name then name, problem = find_dashboard(self) end
   if c.closed then return end
   if not name then return problem end
-  local results, err = client.read(c.url, { dashboard.request(name), { type = "auth/current_user" }, { type = "lovelace/dashboards/list" } })
+  local results, err = client.read(c.url, { dashboard.request(name), { type = "auth/current_user" }, { type = "lovelace/dashboards/list" }, { type = "get_config" } })
   if c.closed then return end
   local config, user = results and results[1], results and results[2]
   if type(config) ~= "table" then return results and "There is no dashboard called " .. name or err end
   local title = dashboard.title(name, results[3])
   if not dashboard.is_readable(config) then return "Home Assistant makes " .. name .. " itself, so it has no cards to read" end
+  local units = type(results[4]) == "table" and results[4].unit_system
+  c.fahrenheit = type(units) == "table" and units.temperature == "°F" -- the default steps of a thermostat
   user = type(user) == "table" and type(user.id) == "string" and user.id:match("^%w+$") or nil
   -- Everything that could show, on every tab.
   local needs = { entities = {}, remote = {} }
@@ -787,7 +793,9 @@ local function load_states(self)
     for _, badge in ipairs(section.badges) do want(badge.entity, badge.content) end
     for _, card in ipairs(section) do
       want(card.entity, card.content)
-      if card.card == "run" then want(card.entity, { "mode", "current", "max" }) end
+      if card.card == "run" then want(card.entity, { "mode", "current", "max" })
+      elseif card.card == "climate" then want(card.entity, climate.ATTRIBUTES)
+      elseif card.card == "weather" then want(card.entity, weather.attributes(card.weather)) end
       for _, line in ipairs(card.lines or {}) do want(line.entity) end
     end
   end
@@ -801,6 +809,7 @@ local function load_states(self)
   if c.closed then return end
   if type(answer) ~= "table" then return cannot_read(self, err or "Home Assistant sent an unexpected answer") end
   client.read_statistics(c.url, c.layout, c.statistics)
+  weather.read(c.url, c.layout, answer, c.forecasts)
   if c.closed then return end
   local answers = check_conditions(self)
   if c.closed then return end
@@ -1309,7 +1318,12 @@ local function use(self, device)
   if device.kind == "missing" then
     return say(self, device.name .. " isn't in Home Assistant", true)
   end
-  if device.kind == "reading" then return end
+  if device.kind == "reading" or device.kind == "weather" then return end
+  -- One of two targets is for the arrow keys. This chooses the other one.
+  if device.kind == "climate" then
+    if climate.side(self, device) and not DEAD[device.state] then self.cache.sides[device.key] = climate.side(self, device) == "low" and "high" or "low" end
+    return self:redraw()
+  end
   if device.kind == "player" then return player_play(self, device) end
   if not can_act(self) then return end
   if device.kind == "speaker" then
@@ -1335,6 +1349,12 @@ end
 local function adjust(self, device, step)
   if device.kind == "player" then return player_adjust(self, device, step) end
   if device.presets then return step_preset(self, device, step) end
+  if device.kind == "climate" then
+    if DEAD[device.state] or not can_act(self) then return end
+    local fields, data = climate.move(self, device, step)
+    if fields then change(self, device, fields, { command("Set the target of", device.domain, "set_temperature", data) }, SECONDS.settle) end
+    return
+  end
   if device.step then step = step < 0 and -device.step or device.step end
   if not has_level(device) then return end
   if not can_act(self) then return end
@@ -1600,7 +1620,8 @@ end
 
 -- A circle is filled when the device is on.
 local function icon_for(device)
-  if device.kind == "missing" or device.kind == "reading" then return "·" end
+  if device.kind == "missing" or device.kind == "reading" or device.kind == "weather" then return "·" end
+  if device.kind == "climate" then return DEAD[device.state] and "·" or device.state == "off" and "○" or "●" end
   if device.kind == "light" or device.kind == "speaker" then return is_active(device) and "●" or "○" end
   if device.kind == "player" then return device.state == "playing" and "▶" or "⏸" end
   if device.kind == "cover" then return cover_icon(device) end
@@ -1714,6 +1735,15 @@ function CARDS.presets(self, frame, row, x, y, width)
   draw_battery(frame, device, column + 1, y)
 end
 
+function CARDS.climate(self, frame, row, x, y)
+  climate.draw(self, frame, row.device, x, y, shown_value(row.device), S, hit, function(side)
+    self.cache.sides[row.device.key] = side
+    focus(self, row.key)
+  end)
+end
+
+function CARDS.weather(_, frame, row, x, y) weather.draw(frame, row.device, x, y, shown_value(row.device), S) end
+
 local function clock(seconds)
   seconds = math.floor(seconds)
   local hours, minutes = math.floor(seconds / 3600), math.floor(seconds / 60) % 60
@@ -1725,7 +1755,8 @@ local function has_time(device) return device.title and device.duration and devi
 
 -- What is playing, and the time if it has an end.
 local function card_lines(device)
-  return not DEAD[device.state] and has_time(device) and device.state ~= "idle" and 2 or 1
+  if device.kind == "weather" then return device.lines end
+  return device.kind == "player" and not DEAD[device.state] and has_time(device) and device.state ~= "idle" and 2 or 1
 end
 
 local function volume_text(self, device) return player_muted(self, device) and "muted" or (device.level or 0) .. "%" end
@@ -1821,7 +1852,7 @@ end
 local function row_height(self, row)
   if row.last then return 1, select(2, graph_parts(self, row.room)) end
   local device, picker = row.device, self.cache.picker
-  if not device or device.kind ~= "player" then return 1, 0 end
+  if not device then return 1, 0 end
   local card = card_lines(device)
   if not picker or picker.key ~= device.key then return card, 0 end
   return card, 1 + clamp(#picker_items(self, picker), 1, self.cache.window)
@@ -1874,6 +1905,7 @@ end
 
 local function card_for(device)
   if device.kind == "player" then return CARDS.player end
+  if (device.kind == "climate" or device.kind == "weather") and not DEAD[device.state] then return CARDS[device.kind] end
   if device.presets then return CARDS.presets end
   if util.is_toggle_cover(device) then return CARDS.toggle end
   if device.kind == "speaker" then return device.step and not DEAD[device.state] and CARDS.volume or CARDS.slider end
@@ -2226,7 +2258,11 @@ local function row_hints(self)
     out[#out + 1] = tabs
     return out
   end
-  if DEAD[device.state] or device.kind == "reading" then return {} end
+  if DEAD[device.state] or device.kind == "reading" or device.kind == "weather" then return {} end
+  if device.kind == "climate" then
+    local side = climate.side(self, device)
+    return { (side or device.goal) and { "left, right", "target" } or nil, side and { "enter", side == "low" and "change high" or "change low" } or nil }
+  end
   if device.kind == "player" then
     local playing, list = device.state == "playing", {}
     local function add(what, key, action) if has_feature(device, what) then list[#list + 1] = { key, action } end end
@@ -2484,7 +2520,8 @@ function begin(self)
   for name in pairs(c) do c[name] = nil end
   c.closed = closed
   c.rooms, c.rows, c.hits, c.histories, c.plots, c.held, c.headings, c.parts, c.space, c.window = {}, {}, {}, {}, {}, {}, {}, {}, 20, 8
-  c.statistics = {} -- the numbers of statistic cards
+  c.statistics, c.forecasts = {}, {} -- the numbers of statistic cards, and of weather cards
+  c.sides = {} -- which target the arrow keys change, on thermostats with two
   c.revealed = {} -- the sections whose hidden cards are being looked at
   c.all, c.focus_on = {}, {} -- the sections of every tab, and the row that had the focus on each
   read_options(self)

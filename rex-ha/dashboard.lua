@@ -5,7 +5,7 @@
 -- Home Assistant's own frontend. This file only translates: init.lua adds
 -- batteries to rows, and leaves out the cards that people hid.
 
-local confirm, util = require("rex-ha.confirm"), require("rex-ha.util")
+local confirm, util, weather = require("rex-ha.confirm"), require("rex-ha.util"), require("rex-ha.weather")
 local entity_id, one_line, text_of = util.entity_id, util.one_line, util.text
 
 local dashboard = {}
@@ -56,7 +56,10 @@ end
 
 -- The kind of card for one entity. Anything that isn't known is only shown.
 local function kind_for(card, domain)
-  if domain == "light" then return control(card, "light-brightness") and "slider" or "toggle" end
+  if domain == "light" then return (card.type == "light" or control(card, "light-brightness")) and "slider" or "toggle" end
+  if domain == "climate" and card.type == "thermostat" then return "climate" end
+  if (domain == "climate" or domain == "water_heater") and control(card, "target-temperature") then return "climate" end
+  if domain == "weather" and card.type == "weather-forecast" then return "weather" end
   if domain == "switch" or domain == "input_boolean" then return "toggle" end
   if domain == "cover" then return control(card, "cover-position-favorite") and "preset" or "toggle" end
   if domain == "lock" then return "lock" end
@@ -175,6 +178,7 @@ function dashboard.sections(config, user, shown, every_view)
       card = kind, entity = id, title = card.name, key = unique(prefix .. ":card:" .. kind .. ":" .. id),
       content = card.hide_state ~= true and content_for(card, domain) or nil, own_content = card.state_content ~= nil,
       buttons = buttons and (tonumber(buttons.step) or 5) or nil, confirmation = confirm.of(card, id, user),
+      thermostat = card.type == "thermostat", weather = kind == "weather" and weather.options(card) or nil,
     }
   end
 

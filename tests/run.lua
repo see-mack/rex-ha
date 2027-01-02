@@ -283,7 +283,7 @@ local v = open()
 local screen = v.draw(100, 50)
 if rex.args.show then print(screen) end
 local before_at = 1
-for _, name in ipairs{ "Home", "Downstairs", "Upstairs", "▾ Living room", "▶ Music", "● Radio", "● Reading lamp", "○ Ceiling", "⬒ Blinds", "▾ Climate", "● Living room", "● Bedroom",
+for _, name in ipairs{ "Home", "Downstairs", "Upstairs", "▾ Living room", "▶ Music", "● Radio", "● Reading lamp", "○ Ceiling", "⬒ Blinds", "▾ Climate", "● Heating", "· Weather", "● Living room", "● Bedroom",
   "● Outside", "24", "▾ Entrance", "■ Front door", "■ Garage door", "□ Alarm" } do
   local at = screen:find(name, before_at, true)
   check("demo: " .. name .. " is in order", at, name)
@@ -881,6 +881,7 @@ local function server(argv, opts)
       elseif one.type:find("^frontend/") then results[i] = { value = { default_panel = asked[one.type:match("get_(%a+)")] } }
       elseif one.type == "lovelace/dashboards/list" then results[i] = { { url_path = "first-one" }, { url_path = "second-one" }, { url_path = "dashboard-home", title = asked.title or "My house" }, { url_path = "mine", title = "Mine too" } }
       elseif one.type == "auth/current_user" then results[i] = { id = "me1", name = "Somebody" }
+      elseif one.type == "get_config" then results[i] = { unit_system = { temperature = asked.unit or "°C" } }
       elseif one.type == "test_condition" then
         asked.condition = one.condition
         results[i] = asked.answer ~= nil and { result = asked.answer }
@@ -908,6 +909,11 @@ local function server(argv, opts)
       { title = "Mix \27[31m\"one\"", media_content_id = "spotify:playlist:1", media_content_type = "spotify://playlist" },
       { title = "Two", media_content_id = "spotify:playlist:2", media_content_type = "spotify://playlist" },
     } } } })
+  end
+  if url:find("weather/get_forecasts?return_response", 1, true) then
+    asked.forecasts, asked.forecast = (asked.forecasts or 0) + 1, opts.stdin:match('data%-raw = "(.-)"\n'):gsub('\\"', '"')
+    if not asked.days then return { ok = true, code = 0, stdout = "\n500", stderr = "" } end
+    return reply(real.json.encode{ service_response = { ["weather.home"] = { forecast = asked.days } } })
   end
   if url:find("/api/history", 1, true) then
     return reply(real.json.encode{ {
@@ -1170,6 +1176,7 @@ local function connect_board(cards)
     it.name, it.text = "Full " .. it.id, "text " .. it.state
     it.names = { area = "Den", device = "Box", entity = "Air" }
   end
+  for _, it in ipairs(asked.more or {}) do items[#items + 1] = it end
   local view = live{ url = "http://ha.test:8123", dashboard = "dashboard-home" }
   view.draw(110, 60) view.work() view.draw()
   return view
@@ -1553,8 +1560,8 @@ do
   -- A dashboard that can't be read any more waits its turn, and the block goes on with the one it has.
   v = shades(false) board = nil local read = #asked v.self.cache.dashboard_at = os.time() - 61
   for _ = 1, 2 do v.self.tick() v.work() v.draw() end
-  check("dashboard: one that fails isn't read again on every poll", #asked == read + 3 and v.has("Blind"), #asked - read)
-  v.key("r") v.work() check("dashboard: r reads it again", #asked == read + 6 and v.has("Blind"), #asked - read)
+  check("dashboard: one that fails isn't read again on every poll", #asked == read + 4 and v.has("Blind"), #asked - read)
+  v.key("r") v.work() check("dashboard: r reads it again", #asked == read + 8 and v.has("Blind"), #asked - read)
   -- Things in a card that aren't an entity.
   TABS = { { title = "Main", cards = { { type = "history-graph", entities = { 5, "sensor.office_temp" } }, { type = "entities", entities = { 7, "light.a" } } } } }
   v = open_tabs() check("dashboard: skips what isn't an entity", v.has("┤") and v.has("Full light.a"), v.draw())
@@ -1605,7 +1612,7 @@ do
 end
 
 local READS = {
-  ["auth/current_user"] = true, test_condition = true, ["lovelace/config"] = true, ["lovelace/dashboards/list"] = true, ["config/entity_registry/get_entries"] = true,
+  ["auth/current_user"] = true, get_config = true, test_condition = true, ["lovelace/config"] = true, ["lovelace/dashboards/list"] = true, ["config/entity_registry/get_entries"] = true,
   ["recorder/statistics_during_period"] = true, ["recorder/statistic_during_period"] = true, ["frontend/get_user_data"] = true, ["frontend/get_system_data"] = true,
 }
 local other = "" for _, kind in ipairs(asked) do if not READS[kind] then other = other .. " " .. kind end end
@@ -1776,6 +1783,89 @@ do
   party.attributes = { mode = "restart", current = 1, max = 1 } poll(w) w.key("enter") w.work() check("run: one that starts again does", #sent == 1)
   local card = tile_of("script.party") card.hide_state = true w = board_with(card) check("run: a hidden state stays hidden", not w.line("script.party"):find("Run"))
   card.hide_state, card.state_content = nil, "name" w = board_with(card) check("run: a card's own text stays", w.line("script.party"):find("Full script.party"), w.line("script.party"))
+
+  -- The light card always has brightness, if the light does.
+  w = board_with({ type = "light", entity = "light.a", name = "light.a" }) w.go("Test", "light.a") sent = {}
+  check("light card: has a slider", w.focus():find("● light.a +=+●%-+ +62%%") and w.has("left, right adjust"), w.focus())
+  w.key("right") w.timers() w.work() check("light card: right makes it brighter", #sent == 1 and bodies[1]:find('"brightness_pct":67'), bodies[1])
+  find_item("light.a").dimmable = false poll(w) sent = {} w.key("right") w.timers() w.work()
+  check("light card: none for a light that can't", not w.focus():find("=") and #sent == 0, w.focus())
+
+  -- Thermostats.
+  local heat = { id = "climate.hall", domain = "climate", state = "heat", name = "climate.hall", text = "Heat", features = 385, action = "Heating",
+    attributes = { temperature = 21, current_temperature = 20.44, min_temp = 7, max_temp = 22, hvac_action = "heating" } }
+  asked.more = { heat }
+  local function thermostat(card) w = board_with(card or { type = "thermostat", entity = "climate.hall" }) w.go("Test", "climate.hall") sent = {} return w end
+  local function settle() w.timers() w.work() w.draw() end
+  thermostat() check("climate: the target and what it does", w.focus():find("● climate.hall +21%.0°   Heating · now 20%.4° *$") and w.has("left, right target") and not w.has("enter"), w.draw())
+  w.key("right") check("climate: changes on the screen at once", w.focus():find("21%.5°") and #sent == 0)
+  w.key("right") settle() check("climate: two quick presses send one", #sent == 1 and sent[1] == "POST /api/services/climate/set_temperature" and bodies[1]:find('"temperature":22[,}]') and not bodies[1]:find("target_temp"), bodies[1])
+  w.key("right") settle() check("climate: not past its highest", #sent == 1 and w.focus():find("22%.0°"), w.focus())
+  sent = {} thermostat() w.key("enter", "space", "m", "1", "s", "o") settle() check("climate: other keys do nothing", #sent == 0 and not w.self.cache.message and not w.self.cache.confirm)
+  heat.attributes.temperature = 7.2 poll(w) w.key("left") settle() check("climate: stops at its lowest", #sent == 1 and bodies[1]:find('"temperature":7[,}]'), bodies[1])
+  sent, heat.attributes.temperature = {}, 5 thermostat() w.key("left") settle() check("climate: one that is past it stays", #sent == 0)
+  w.key("right") settle() check("climate: and can come back", #sent == 1 and bodies[1]:find('"temperature":5.5'), bodies[1])
+  heat.attributes.temperature, heat.attributes.max_temp, asked.unit = 70, 90, "°F" thermostat() w.key("right") settle()
+  check("climate: whole degrees in Fahrenheit", #sent == 1 and bodies[1]:find('"temperature":71[,}]') and w.focus():find("71°  "), w.focus())
+  heat.attributes.target_temp_step = 0.1 thermostat() w.key("left") settle() check("climate: its own steps come first", bodies[1]:find('"temperature":69.9'), bodies[1])
+  asked.unit, heat.attributes.target_temp_step = nil, nil
+  thermostat() status_code = "500" w.key("right") settle() status_code = "200" check("climate: says when it failed", w.has("Set the target of climate.hall may not have worked"), w.draw())
+  thermostat{ type = "tile", entity = "climate.hall" } w.key("right") settle() check("climate: a tile without the buttons is only shown", #sent == 0 and w.focus():find("· climate.hall +Heat · 20"), w.focus())
+  thermostat{ type = "tile", entity = "climate.hall", features = { { type = "target-temperature" } } } w.key("right") settle()
+  check("climate: a tile with them has its own text", #sent == 1 and w.focus():find("70%.5°   Heat · 20"), w.focus())
+  local BOTH = { target_temp_low = 19, target_temp_high = 20, current_temperature = 19.5, min_temp = 7, max_temp = 30, hvac_action = "idle" }
+  heat.attributes, heat.features, heat.state, heat.text, heat.action = BOTH, 387, "heat_cool", "Heat/cool", "Idle"
+  thermostat() check("climate: two targets", w.focus():find("%[19%.0°%] 20%.0°   Idle · now 19%.5°") and w.has("enter change high"), w.focus())
+  w.key("right", "right", "right") settle() check("climate: the low one stops at the high one", #sent == 1 and bodies[1]:find('"target_temp_low":20[,}]') and bodies[1]:find('"target_temp_high":20[,}]') and not bodies[1]:find('"temperature"'), bodies[1])
+  sent = {} thermostat() w.key("enter") settle() check("climate: enter only picks the other one", #sent == 0 and w.focus():find(" 19%.0° %[20%.0°%]") and w.has("enter change low"), w.focus())
+  w.key("right") settle() check("climate: and then that one moves", #sent == 1 and bodies[1]:find('"target_temp_high":20.5') and bodies[1]:find('"target_temp_low":19[,}]'), bodies[1])
+  sent = {} w.click("19.0°", "climate.hall") check("climate: a click picks one", #sent == 0 and w.focus():find("%[19%.0°%]"), w.focus())
+  heat.attributes, heat.state, heat.text = { current_temperature = 19.5, hvac_action = "off" }, "off", "Off" thermostat() w.key("left", "right", "enter") settle()
+  check("climate: off, without a target", #sent == 0 and w.focus():find("○ climate.hall +Off · now 19%.5°") and not w.has("target"), w.draw())
+  heat.attributes, heat.state, heat.text = nil, "unavailable", "Unavailable" thermostat() w.key("left", "right", "enter") settle() check("climate: unavailable", #sent == 0 and w.focus():find("· climate.hall +[Uu]navailable"), w.focus())
+
+  -- The weather, and its forecast.
+  local sky = { id = "weather.home", domain = "weather", state = "partlycloudy", name = "weather.home", text = "Partly cloudy", features = 3,
+    attributes = { temperature = -0.04, humidity = 67, pressure = 1027.1, pressure_unit = "hPa", wind_speed = 10.1, wind_speed_unit = "km/h", wind_bearing = 339.9 } }
+  asked.more = { sky }
+  local noon = os.time{ year = 2027, month = 1, day = 2, hour = 12 } -- a Saturday
+  local function days(step, more)
+    local out = {}
+    for i, one in ipairs{ { "rainy", 7.26, 3 }, { "snowy-rainy", 1, -4 }, { "clear-night", 3, -5 }, { "sunny", 9, 0 }, { "fog", 2, 1 }, { "hail", 2, 1 } } do
+      out[i] = { datetime = os.date("!%Y-%m-%dT%H:%M:%S+00:00", noon + (i - 1) * step), condition = one[1], temperature = one[2], templow = more ~= "no low" and one[3] or nil, is_daytime = i % 2 == 1 }
+    end
+    return out
+  end
+  local function forecast(more)
+    local card = { type = "weather-forecast", entity = "weather.home", forecast_type = "daily" }
+    for name, value in pairs(more or {}) do card[name] = value end
+    w = board_with(card) w.go("Test", "weather.home") sent = {}
+    return w
+  end
+  asked.days, asked.forecasts = days(86400), 0
+  forecast() local text, lines = w.focus()
+  check("weather: now", lines == 4 and text:find("· weather.home +Partly cloudy · 0° · humidity 67%%"), text)
+  check("weather: five days", text:find("Sat +Sun +Mon +Tue +Wed *\n") and text:find("Rainy +Snowy, rainy +Clear, night +Sunny +Fog *\n") and text:find("7%.3°  3° +1°  %-4° +3°  %-5° +9°  0° +2°  1°"), text)
+  check("weather: asks for days", asked.forecast:find('"type":"daily"') and asked.forecast:find('"entity_id":"weather.home"'), asked.forecast)
+  poll(w) check("weather: not on every poll", asked.forecasts == 1, asked.forecasts)
+  w.key("enter", "left", "right", "m", "1") w.timers() w.work() check("weather: keys do nothing", #sent == 0 and not w.self.cache.message)
+  for _, one in pairs(w.self.cache.forecasts) do one.next = 0 end asked.days = nil poll(w) check("weather: a failed read keeps the old one", asked.forecasts == 2 and w.has("Snowy, rainy"), w.draw())
+  asked.days = days(86400)
+  forecast{ forecast_slots = 2, round_temperature = true, secondary_info_attribute = "wind_speed" } text, lines = w.focus()
+  check("weather: fewer days, rounded, with the wind", lines == 4 and text:find("wind speed 10%.1 km/h %(NNW%)") and text:find("Sat +Sun *\n") and text:find(" 7°  3°"), text)
+  forecast{ secondary_info_attribute = "pressure" } check("weather: the pressure", w.focus():find("0° · pressure 1027%.1 hPa"), w.focus())
+  forecast{ show_current = false } text, lines = w.focus() check("weather: only the forecast", lines == 3 and text:find("weather.home +Sat +Sun") and not text:find("Partly"), text)
+  asked.forecasts = 0 forecast{ show_forecast = false } text, lines = w.focus() check("weather: only the weather now", lines == 1 and text:find("Partly cloudy") and asked.forecasts == 0, text)
+  forecast{ forecast_type = "twice_daily" } check("weather: doesn't ask for what there isn't", asked.forecasts == 0 and select(2, w.focus()) == 1, asked.forecasts)
+  sky.features = 7 asked.days = days(43200) forecast{ forecast_type = "twice_daily" } check("weather: days and nights", w.has("Sat day") and w.has("Sun night"), w.draw())
+  asked.days = days(3600, "no low") start_clock = stop_clock() local stopped = os.time os.time = function(at) return at and stopped(at) or noon end
+  forecast{ forecast_type = "hourly" } os.time = stopped start_clock()
+  check("weather: hours, with today's highest and lowest", w.focus():find("today 9° / 1°") and w.focus():find("12:00 +13:00 +14:00 +15:00 +16:00"), w.focus())
+  asked.days = { days(86400)[1] } forecast() check("weather: one day is no forecast", select(2, w.focus()) == 1, w.focus())
+  asked.days = days(86400) forecast() for _, width in ipairs{ 44, 60, 80 } do w.draw(width, 12) check("weather: fits in " .. width, w.has("Sat") and select(2, w.focus()) == 4, w.draw()) end
+  check("weather: leaves out days without room", not w.draw(44, 12):find("Wed"), w.draw())
+  sky.attributes, sky.state, sky.text, asked.forecasts = nil, "unavailable", "Unavailable", 0 forecast() w.draw(100, 40) check("weather: unavailable", asked.forecasts == 0 and select(2, w.focus()) == 1 and w.focus():find("[Uu]navailable"), w.focus())
+  asked.more, asked.days = nil, nil
 
   local E = { "light.a", "light.b", "switch.plug", "light.gone", "sensor.office_temp", "sensor.co2" }
   local function filtered(name, wanted, more, entities)

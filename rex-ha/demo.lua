@@ -41,7 +41,7 @@ demo.CONFIG = { views = {
     { cards = { heading("Living room"),
       { type = "media-control", entity = "media_player.music" }, tile("media_player.radio", "media-player-volume-buttons"),
       tile("light.reading", "light-brightness"), tile("light.ceiling"), tile("cover.blinds", "cover-position-favorite") } },
-    { cards = { heading("Climate"),
+    { cards = { heading("Climate"), { type = "thermostat", entity = "climate.heating" }, { type = "weather-forecast", entity = "weather.home", forecast_type = "daily" },
       { type = "history-graph", hours_to_show = 24, entities = { "sensor.living_temperature", "sensor.bedroom_temperature", "sensor.outside_temperature" } } } },
     { cards = { heading("Entrance"), tile("lock.front_door"), tile("cover.garage_door", nil, { tap_action = { action = "toggle", confirmation = true } }), tile("alarm_control_panel.house") } },
   } },
@@ -57,6 +57,15 @@ local LINES = { -- a middle, how far it moves, when, and the unit
   outside_temperature = { 5.2, 4.1, 9, "°C", "Outside" },
   bedroom_humidity = { 44, 4, 23, "%", "Bedroom" }, bathroom_humidity = { 58, 5, 1, "%", "Bathroom" },
 }
+
+-- The next days, by entity and kind, as weather.lua keeps them.
+function demo.forecasts()
+  local entries, now = {}, os.time()
+  for i, day in ipairs{ { "partlycloudy", 9, 1 }, { "rainy", 7, 3 }, { "cloudy", 6, 0 }, { "snowy", 1, -4 }, { "sunny", 3, -5 } } do
+    entries[i] = { datetime = os.date("!%Y-%m-%dT%H:%M:%S+00:00", now + (i - 1) * DAY), condition = day[1], temperature = day[2], templow = day[3] }
+  end
+  return { ["weather.home daily"] = { entries = entries } }
+end
 
 -- Everything on that dashboard, as Home Assistant would answer, and the
 -- histories of its sensors by ID.
@@ -83,6 +92,9 @@ function demo.items()
   add("cover.curtains", "Curtains", "open", "Open", {
     class = "curtain", features = 15, cover_position = 100, battery = { id = "binary_sensor.curtains_battery", domain = "binary_sensor", state = "on" },
   })
+  add("climate.heating", "Heating", "heat", "Heat", { features = 1, action = "Heating",
+    attributes = { temperature = 21.5, current_temperature = 20.6, min_temp = 7, max_temp = 30, target_temp_step = 0.5, hvac_action = "heating" } })
+  add("weather.home", "Weather", "partlycloudy", "Partly cloudy", { features = 1, attributes = { temperature = 1.5, humidity = 81 } })
   add("switch.fan", "Fan", "off", "Off")
   for key, line in pairs(LINES) do
     local id, middle, swing, phase, unit, name = "sensor." .. key, unpack(line)

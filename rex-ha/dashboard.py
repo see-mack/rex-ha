@@ -9,7 +9,7 @@ import base64, json, os, socket, ssl, struct, sys
 from urllib.parse import urlsplit
 
 READS = {
-    "auth/current_user", "config/entity_registry/get_entries", "frontend/get_system_data", "frontend/get_user_data",
+    "auth/current_user", "config/entity_registry/get_entries", "frontend/get_system_data", "frontend/get_user_data", "get_config",
     "lovelace/config", "lovelace/dashboards/list", "recorder/statistic_during_period",
     "recorder/statistics_during_period", "test_condition",
 }

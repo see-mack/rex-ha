@@ -196,6 +196,7 @@ client.TEMPLATE = [[
   'volume': s.attributes.get('volume_level'), 'muted': s.attributes.get('is_volume_muted') == true,
   'name': s.name, 'text': (states(s.entity_id, rounded=True, with_unit=True) if s.domain == 'sensor' else state_translated(s.entity_id)),
   'changed': as_timestamp(s.last_changed), 'updated': as_timestamp(s.last_updated),
+  'action': state_attr_translated(s.entity_id, 'hvac_action') if s.domain == 'climate' and s.attributes.get('hvac_action') else '',
   'attributes': extra.found, 'battery': pair.battery,
   'type': s.attributes.get('media_content_type'), 'playlist': s.attributes.get('media_playlist'), 'channel': s.attributes.get('media_channel'),
   'series': s.attributes.get('media_series_title'), 'season': s.attributes.get('media_season'), 'episode': s.attributes.get('media_episode'),

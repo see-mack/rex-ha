@@ -15,6 +15,8 @@ If the block is ever blank, run `rex server logs` to see why, and `rex config re
 | [`rex-ha/init.lua`](../rex-ha/init.lua) | The block: devices, actions, keys and screen |
 | [`rex-ha/action.lua`](../rex-ha/action.lua) | The command that opens the block, for your `init.lua` |
 | [`rex-ha/client.lua`](../rex-ha/client.lua) | Requests to Home Assistant, the token, and whether anyone is watching |
+| [`rex-ha/climate.lua`](../rex-ha/climate.lua) | Thermostats |
+| [`rex-ha/weather.lua`](../rex-ha/weather.lua) | The weather and its forecast |
 | [`rex-ha/graph.lua`](../rex-ha/graph.lua) | Histories and braille lines |
 | [`rex-ha/dashboard.lua`](../rex-ha/dashboard.lua) | Makes the sections from a dashboard |
 | [`rex-ha/conditions.lua`](../rex-ha/conditions.lua) | Decides which of a dashboard's cards show |
